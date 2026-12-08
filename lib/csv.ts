@@ -1,5 +1,7 @@
 // lib/csv.ts
 
+import { Rows } from "lucide-react";
+
 export interface ParsedMaterialRow {
   barcode: string;
   name: string;
@@ -203,4 +205,52 @@ export function downloadSampleClinicCsv() {
   ];
 
   downloadCsvFile("dental-stock-clinics-template.csv", headers, sampleRows);
+}
+
+// 초성 변환
+export function getInitials(name: string): string {
+  if(!name) return '';
+  const initials = ['ㄱ','ㄲ','ㄴ','ㄷ','ㄸ','ㄹ','ㅁ','ㅂ','ㅃ','ㅅ','ㅆ','ㅇ','ㅈ','ㅉ','ㅊ','ㅋ','ㅌ','ㅍ','ㅎ'];
+  return name
+    .trim()
+    .split('')
+    .map((char) => {
+      const code = char.charCodeAt(0) - 44032;
+      if(code >= 0 && code <= 11171) {
+        return initials[Math.floor(code/588)];
+      }
+      return char;
+    })
+    .join('');
+}
+
+// 날짜 문자열 정규화
+function normalizeDate(raw: string): string {
+  const cleaned = raw.trim().replace(/[.\/]/g, '-');
+  const parts = cleaned.split('-');
+  if(parts.length === 3) {
+    const [y, m, d] = parts;
+    return `${y.padStart(4, '20')}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+  }
+  return cleaned;
+}
+
+// 사용자 기공 의뢰 엑셀 파싱 함수
+export function parseDentalCaseRows(rows: Record<string, any>[]): BulkCaseInput[] {
+  return rows
+    .filter((row) => row['품명'] && row['비고']) // 필수값(보철종류, 치과명) 없는 빈 행 제외
+    .map((row) => {
+      const rawPatient = String(row['환자'] ?? '').trim();
+      const rawDueDate = String(row['완성'] ?? '').trim();
+
+      return {
+        caseNumber: row['순번'] ? String(row['순번']).trim() : undefined,
+        dueDate: rawDueDate ? normalizeDate(rawDueDate) : new Date().toISOString().slice(0, 10),
+        patientInit: rawPatient ? toChosung(rawPatient) : undefined, // 실명 대신 초성만 저장
+        prosthesis: String(row['품명']).trim(),
+        toothNumber: row['치식'] ? String(row['치식']).trim() : undefined, // 숫자형 치식도 문자열 강제 변환
+        quantity: Number(row['수량']) || 1,
+        clinicName: String(row['비고']).trim(), // 비고 열의 치과명 추출
+      };
+    });
 }
