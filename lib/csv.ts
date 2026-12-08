@@ -1,6 +1,11 @@
 // lib/csv.ts
 
 import { Rows } from "lucide-react";
+import { BulkCaseInput } from "@/types/inventory";
+
+export interface ParsedDentalCaseRow extends BulkCaseInput {
+  rawPatient?: string; // 모달 미리보기에서 확인용
+}
 
 export interface ParsedMaterialRow {
   barcode: string;
@@ -205,6 +210,15 @@ export function downloadSampleClinicCsv() {
   ];
 
   downloadCsvFile("dental-stock-clinics-template.csv", headers, sampleRows);
+}
+
+// 기공 의뢰 CSV 문자열 파싱
+// 헤더 순서: 순번, 접수, 완성, 환자, 품명, 치식, 수량, 기공단가, 합계, 비고(치과명)
+export function parseDentalCaseCsv(csvText: string): {
+  validRows: ParsedDentalCaseRow[];
+  error: string[];
+} {
+  
 }
 
 // 초성 변환
