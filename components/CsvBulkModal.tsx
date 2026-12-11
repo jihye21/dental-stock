@@ -12,31 +12,42 @@ import {
   Loader2,
   Package,
   Building2,
+  ClipboardList,
+  ShieldCheck,
 } from "lucide-react";
-import { Language } from "@/types/inventory";
+import { Language, BulkCaseInput } from "@/types/inventory";
 import {
   parseMaterialCsv,
   parseClinicCsv,
+  parseDentalCaseCsv,
   downloadSampleMaterialCsv,
   downloadSampleClinicCsv,
+  downloadSampleDentalCaseCsv,
   ParsedMaterialRow,
   ParsedClinicRow,
+  ParsedDentalCaseRow,
 } from "@/lib/csv";
 
 interface CsvBulkModalProps {
   isOpen: boolean;
   lang: Language;
   labId: string;
+  defaultTab?: BulkTab;
+  isDemoMode?: boolean;
+  onDemoCasesImport?: (items: BulkCaseInput[]) => void;
   onClose: () => void;
   onSuccess: (summaryMessage: string) => void;
 }
 
-type BulkTab = "materials" | "clinics";
+export type BulkTab = "cases" | "materials" | "clinics";
 
 export default function CsvBulkModal({
   isOpen,
   lang,
   labId,
+  defaultTab ="cases",
+  isDemoMode = false,
+  onDemoCasesImport,
   onClose,
   onSuccess,
 }: CsvBulkModalProps) {
@@ -44,6 +55,7 @@ export default function CsvBulkModal({
   const [activeTab, setActiveTab] = useState<BulkTab>("materials");
 
   const [fileName, setFileName] = useState<string>("");
+  const [caseRows, setCaseRows] = useState<ParsedDentalCaseRow[]>([]);
   const [materialRows, setMaterialRows] = useState<ParsedMaterialRow[]>([]);
   const [clinicRows, setClinicRows] = useState<ParsedClinicRow[]>([]);
   const [parseErrors, setParseErrors] = useState<string[]>([]);
@@ -55,6 +67,7 @@ export default function CsvBulkModal({
 
   const resetFileState = () => {
     setFileName("");
+    setCaseRows([]);
     setMaterialRows([]);
     setClinicRows([]);
     setParseErrors([]);
@@ -83,7 +96,11 @@ export default function CsvBulkModal({
     const reader = new FileReader();
     reader.onload = (event) => {
       const text = String(event.target?.result || "");
-      if (activeTab === "materials") {
+      if (activeTab === "cases") {
+        const { validRows, errors } = parseDentalCaseCsv(text);
+        setCaseRows(validRows);
+        setParseErrors(errors);
+      } else if (activeTab === "materials") {
         const { validRows, errors } = parseMaterialCsv(text);
         setMaterialRows(validRows);
         setParseErrors(errors);
@@ -97,7 +114,11 @@ export default function CsvBulkModal({
   };
 
   const validCount =
-    activeTab === "materials" ? materialRows.length : clinicRows.length;
+    activeTab === "cases"
+    ? caseRows.length
+    : activeTab === "materials" 
+      ? materialRows.length 
+      : clinicRows.length;
 
   const handleSubmit = async () => {
     if (validCount === 0 || isUploading) return;
@@ -105,7 +126,47 @@ export default function CsvBulkModal({
     setServerError(null);
 
     try {
-      if (activeTab === "materials") {
+      if (activeTab === "cases") {
+        //DB 전송 시 미리보기용 rawPatient는 완전히 제거하고 초성(patientInit)만 전달
+        const sanitizedItems: BulkCaseInput[] = caseRows.map(
+          ({ rawPatient: _ignored, ...rest }) => rest
+        );
+
+        //게스트인 경우 브라우저 샌드박스에 즉시 반영
+        if(isDemoMode && onDemoCasesImport) {
+          onDemoCasesImport(sanitizedItems);
+          const msg = 
+            lang === "ko"
+              ? `기공 의뢰 ${sanitizedItems.length}건 등록 완료`
+              : `Imported ${sanitizedItems.length} dental cases`;
+          resetFileState();
+          onSuccess(msg);
+          onClose();
+          return;
+        }
+
+        const res = await fetch("/api/cases/bulk", {
+          method: "POST", 
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            labId,
+            items: sanitizedItems,
+          }),
+        });
+
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "기공 의뢰 일괄 등록에 실패했습니다.");
+
+        const msg = 
+          lang === "ko"
+            ? `기공 의뢰 일괄 등록 완료 (총 ${data.count}건, 환자명 초성 보호 적용)`
+            : `Dental cases imported (${data.count} cases)`;
+
+        resetFileState();
+        onSuccess(msg);
+        onClose();
+      }
+      else if (activeTab === "materials") {
         const res = await fetch("/api/materials/bulk", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -189,7 +250,19 @@ export default function CsvBulkModal({
         </div>
 
         {/* 대상 선택 탭 */}
-        <div className="grid grid-cols-2 border-b border-slate-200 bg-slate-50 px-5 pt-2">
+        <div className="grid grid-cols-3 border-b border-slate-200 bg-slate-50 px-5 pt-2">
+          <button 
+            type="button"
+            onClick={() => handleTabChange("cases")}
+            className={`flex items-center justify-center gap-1.5 border-b-2 py-2.5 text-xs font-bold transition ${
+              activeTab === "cases"
+                ? "border-slate-900 text-slate-900"
+                : "border-transparent text-slate-500 hover:text-slate-700"
+            }`}
+          >
+            <ClipboardList className="h-4 w-4" />
+            {lang === "ko" ? "기공 의뢰 일괄 등록" : "Dental Cases"}
+          </button>
           <button
             type="button"
             onClick={() => handleTabChange("materials")}
@@ -220,8 +293,12 @@ export default function CsvBulkModal({
           <div className="flex flex-col justify-between gap-3 rounded-xl border border-blue-100 bg-blue-50/60 p-4 sm:flex-row sm:items-center">
             <div className="text-xs text-slate-700">
               <p className="font-semibold text-blue-900">
-                {activeTab === "materials"
+                {activeTab === "cases"
                   ? lang === "ko"
+                    ? "1. 기공 의뢰 엑셀(CSV) 표준 양식"
+                    : "1. Download Dental Cases Sample CSV"
+                    : activeTab === "materials"
+                    ? lang === "ko"
                     ? "1. 자재 등록용 표준 CSV 양식 다운로드"
                     : "1. Download Material Sample CSV"
                   : lang === "ko"
@@ -237,7 +314,9 @@ export default function CsvBulkModal({
             <button
               type="button"
               onClick={
-                activeTab === "materials"
+                activeTab === "cases"
+                ? downloadSampleDentalCaseCsv
+               :activeTab === "materials"
                   ? downloadSampleMaterialCsv
                   : downloadSampleClinicCsv
               }
@@ -249,7 +328,21 @@ export default function CsvBulkModal({
           </div>
 
           {/* 2단계: 중복 처리 안내 (자재 탭일 때만 선택 옵션 노출) */}
-          {activeTab === "materials" ? (
+          {activeTab === "cases" ? (
+            <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 text-xs text-emerald-900">
+              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+              <div className="space-y-1">
+                <p className="font-bold">개인정보 자동 비식별화 및 거래처 자동 연동</p>
+                <p className="text-[11px] leading-relaxed text-emerald-800">
+                  • 환자 실명은 서버에 저장되지 않고{" "}
+                  <strong>초성</strong>으로 자동 변환됩니다.
+                  <br />• 금액 컬럼은 제외되며, <strong>비고(치과명)</strong>에 신규
+                  거래처가 있으면 자동 등록됩니다.
+                </p>
+              </div>
+            </div>
+          )
+          :activeTab === "materials" ? (
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-slate-700">
                 {lang === "ko"
@@ -310,7 +403,11 @@ export default function CsvBulkModal({
           {/* 3단계: 파일 선택 */}
           <div>
             <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-              {activeTab === "materials"
+              {activeTab === "cases"
+                ? lang === "ko"
+                  ? "2. 기공 의뢰 CSV 파일 선택"
+                  : "2. Select Dental Cases CSV File"
+              :activeTab === "materials"
                 ? lang === "ko"
                   ? "3. 자재 CSV 파일 선택"
                   : "3. Select Material CSV File"
@@ -339,7 +436,9 @@ export default function CsvBulkModal({
                     : "Click to choose a .csv file"}
               </span>
               <span className="text-[11px] text-slate-400">
-                {activeTab === "materials"
+                {activeTab === "cases"
+                  ? "순번, 접수, 완성(출고일), 환자(초성변환), 품명, 치식, 수량, 단가, 합계, 비고(치과명)"
+                :activeTab === "materials"
                   ? "바코드, 국문자재명, 영문자재명, 카테고리, 현재재고, 안전재고, 매입단가(KRW), 매입단가(USD)"
                   : "거래처명(치과명) 단일 열 입력"}
               </span>
@@ -367,7 +466,72 @@ export default function CsvBulkModal({
               <span>{serverError}</span>
             </div>
           )}
+          
+          {/* 기공 의뢰 미리보기 테이블 (초성 자동 변환 결과 확인) */}
+          {activeTab === "cases" && caseRows.length > 0 && (
+            <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/40 p-3">
+              <div className="flex items-center justify-between text-xs">
+                <span className="inline-flex items-center gap-1.5 font-bold text-emerald-800">
+                  <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                  등록 가능 의뢰: 총 {caseRows.length}건
+                </span>
+                <span className="text-[11px] text-slate-500">
+                  상위 5개 미리보기 (초성 변환 확인)
+                </span>
+              </div>
 
+              <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+                <table className="w-full text-left text-[11px]">
+                  <thead className="border-b border-slate-100 bg-slate-50 text-slate-600">
+                    <tr>
+                      <th className="px-2.5 py-1.5 font-semibold">완성일</th>
+                      <th className="px-2.5 py-1.5 font-semibold">거래처(비고)</th>
+                      <th className="px-2.5 py-1.5 font-semibold">환자 → 초성 변환</th>
+                      <th className="px-2.5 py-1.5 font-semibold">품명(보철)</th>
+                      <th className="px-2.5 py-1.5 font-semibold">치식</th>
+                      <th className="px-2.5 py-1.5 text-right font-semibold">수량</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-slate-700">
+                    {caseRows.slice(0, 5).map((row, idx) => (
+                      <tr key={idx}>
+                        <td className="px-2.5 py-1.5 whitespace-nowrap text-slate-600">
+                          {row.dueDate}
+                        </td>
+                        <td className="px-2.5 py-1.5 font-medium text-slate-900">
+                          {row.clinicName}
+                        </td>
+                        <td className="px-2.5 py-1.5 whitespace-nowrap">
+                          {row.rawPatient ? (
+                            <span className="inline-flex items-center gap-1">
+                              <span className="text-slate-400 line-through">
+                                {row.rawPatient}
+                              </span>
+                              <span className="text-slate-400">→</span>
+                              <span className="rounded bg-emerald-100 px-1.5 py-0.5 font-mono font-bold text-emerald-800">
+                                {row.patientInit}
+                              </span>
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">-</span>
+                          )}
+                        </td>
+                        <td className="px-2.5 py-1.5 font-medium text-blue-900">
+                          {row.prosthesis}
+                        </td>
+                        <td className="px-2.5 py-1.5 text-slate-600">
+                          {row.toothNumber || "-"}
+                        </td>
+                        <td className="px-2.5 py-1.5 text-right font-semibold">
+                          {row.quantity}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
           {/* 자재 미리보기 테이블 */}
           {activeTab === "materials" && materialRows.length > 0 && (
             <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/40 p-3">

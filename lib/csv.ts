@@ -216,11 +216,101 @@ export function downloadSampleClinicCsv() {
 // 헤더 순서: 순번, 접수, 완성, 환자, 품명, 치식, 수량, 기공단가, 합계, 비고(치과명)
 export function parseDentalCaseCsv(csvText: string): {
   validRows: ParsedDentalCaseRow[];
-  error: string[];
+  errors: string[];
 } {
-  
+  const cleanText = csvText.replace(/&\uFEFF/, "").trim();
+  const lines = cleanText.split(/\r?\n/).filter((line) => line.trim() !== "");
+
+  if(lines.length < 2) {
+    return {
+      validRows: [],
+      errors: ["데이터가 없습니다. 최소 1개 이상의 의뢰 내역이 필요합니다."],
+    };
+  }
+
+  // 인덱스 자동 탐색
+  const headers = splitCsvLine(lines[0]).map((h) => h.trim());
+  const idxSeq = headers.findIndex((h) => h.includes("순번"));
+  const idxDue = headers.findIndex((h) => h.includes("완성"));
+  const idxPatient = headers.findIndex((h)=> h.includes("환자"));
+  const idxProsthesis = headers.findIndex((h) => h.includes("품명"));
+  const idxTooth = headers.findIndex((h) => h.includes("치식"));
+  const idxQty = headers.findIndex((h)=> h.includes("수량"));
+  const idxClinic = headers.findIndex((h) => h.includes("비고") || h.includes("치과"));
+
+  const colSeq = idxSeq !== -1 ? idxSeq : 0;
+  const colDue = idxDue !== -1 ? idxDue : 2;
+  const colPatient = idxPatient !== -1 ? idxPatient : 3;
+  const colProsthesis = idxProsthesis !== -1 ? idxProsthesis : 4;
+  const colTooth = idxTooth !== -1 ? idxTooth : 5;
+  const colQty = idxQty !== -1 ? idxQty : 6;
+  const colClinic = idxClinic !== -1 ? idxClinic : 9;
+
+  const validRows: ParsedDentalCaseRow[] = [];
+  const errors: string[] = [];
+  const todayStr = new Date().toISOString().slice(0, 10);
+
+  for(let i=1;i<lines.length;i++){
+    const cols = splitCsvLine(lines[i]);
+    const rowNum = i +1;
+    
+    const caseNumber = (cols[colSeq] || "").trim();
+    const rawDueDate = (cols[colDue] || "").trim();
+    const rawPatient = (cols[colPatient] || "").trim();
+    const prosthesis = (cols[colProsthesis] || "").trim();
+    const toothNumber = (cols[colTooth] || "").trim();
+    const rawQty = (cols[colQty] || "1").replace(/,/g, "").trim();
+    const clinicName = (cols[colClinic] || "").trim();
+
+    if(!prosthesis || !clinicName) {
+      errors.push(`${rowNum}행: 품명(보철종류)과 비고(치과명)는 필수입니다.`);
+      continue;
+    }
+
+    const quantity = Number(rawQty);
+    if(isNaN(quantity) || quantity <= 0){
+      errors.push(`${rowNum}행 (${prosthesis}): 수량은 최소 1 이상의 숫자여야 합니다.`);
+      continue;
+    }
+
+    validRows.push({
+      caseNumber: caseNumber || undefined,
+      dueDate: rawDueDate ? normalizeDate(rawDueDate) : todayStr,
+      rawPatient: rawPatient || undefined,
+      patientInit: rawPatient ? getInitials(rawPatient) : undefined,
+      prosthesis,
+      toothNumber: toothNumber || undefined,
+      quantity: Math.floor(quantity),
+      clinicName,
+    });
+  }
+
+  return { validRows, errors };
 }
 
+/*기공 의뢰 일괄 등록용 샘플 CSV 양식 다운로드 */
+export function downloadSampleDentalCaseCsv() {
+  const headers = [
+    "순번", 
+    "접수",
+    "완성", 
+    "환자",
+    "품명",
+    "치식", 
+    "수량", 
+    "기공단가",
+    "합계", 
+    "비고",
+  ];
+
+  const today = new Date().toISOString().slice(0, 10);
+  const sampleRows = [
+    [1, today, today, "홍길동", "FULL ZIR", "16, 17", 2, 0, 0, "서울미소치과"],
+    [2, today, today, "김영희", "CA OSSTEM R", "36", 1, 0, 0, "연세바른치과"],
+  ];
+
+  downloadCsvFile("dental-cases-sample-template.csv", headers, sampleRows);
+}
 // 초성 변환
 export function getInitials(name: string): string {
   if(!name) return '';
@@ -260,7 +350,7 @@ export function parseDentalCaseRows(rows: Record<string, any>[]): BulkCaseInput[
       return {
         caseNumber: row['순번'] ? String(row['순번']).trim() : undefined,
         dueDate: rawDueDate ? normalizeDate(rawDueDate) : new Date().toISOString().slice(0, 10),
-        patientInit: rawPatient ? toChosung(rawPatient) : undefined, // 실명 대신 초성만 저장
+        patientInit: rawPatient ? getInitials(rawPatient) : undefined, // 실명 대신 초성만 저장
         prosthesis: String(row['품명']).trim(),
         toothNumber: row['치식'] ? String(row['치식']).trim() : undefined, // 숫자형 치식도 문자열 강제 변환
         quantity: Number(row['수량']) || 1,
@@ -268,3 +358,4 @@ export function parseDentalCaseRows(rows: Record<string, any>[]): BulkCaseInput[
       };
     });
 }
+
