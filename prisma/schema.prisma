@@ -60,7 +60,7 @@ model Clinic {
   transactions InventoryTransaction[]
   cases        DentalCase[]
 
-  @@index([labId, name])
+  @@unique([labId, name])
   @@index([labId])
 }
 

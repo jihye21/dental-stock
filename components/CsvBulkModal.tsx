@@ -235,7 +235,7 @@ export default function CsvBulkModal({
               </h3>
               <p className="text-xs text-slate-500">
                 {lang === "ko"
-                  ? "자재 마스터 또는 치과 거래처 목록을 한 번에 등록합니다."
+                  ? "기공 의뢰, 자재 마스터 또는 치과 거래처 목록을 한 번에 등록합니다."
                   : "Upload a CSV file to bulk register materials or clinics."}
               </p>
             </div>
@@ -335,7 +335,7 @@ export default function CsvBulkModal({
                 <p className="font-bold">개인정보 자동 비식별화 및 거래처 자동 연동</p>
                 <p className="text-[11px] leading-relaxed text-emerald-800">
                   • 환자 실명은 서버에 저장되지 않고{" "}
-                  <strong>초성</strong>으로 자동 변환됩니다.
+                  <strong>초성 + 쉐이드</strong>으로 자동 변환됩니다.
                   <br />• 금액 컬럼은 제외되며, <strong>비고(치과명)</strong>에 신규
                   거래처가 있으면 자동 등록됩니다.
                 </p>
@@ -476,7 +476,7 @@ export default function CsvBulkModal({
                   등록 가능 의뢰: 총 {caseRows.length}건
                 </span>
                 <span className="text-[11px] text-slate-500">
-                  상위 5개 미리보기 (초성 변환 확인)
+                  상위 5개 미리보기
                 </span>
               </div>
 
@@ -628,7 +628,7 @@ export default function CsvBulkModal({
           >
             {isUploading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
             {lang === "ko"
-              ? `${validCount}${activeTab === "materials" ? "건" : "곳"} 일괄 등록하기`
+              ? `${validCount}${activeTab === "materials" ? "곳" : "건"} 일괄 등록하기`
               : `Import ${validCount} Items`}
           </button>
         </div>
