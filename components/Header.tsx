@@ -4,6 +4,7 @@ import React, { useState, useRef, useEffect } from "react";
 import { Globe, PackagePlus, FileSpreadsheet, Settings, Download,
   Loader2, ClipboardCheck, } from "lucide-react";
 import { I18N, Language } from "@/types/inventory";
+import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
 interface HeaderProps {
   lang: Language;
@@ -14,6 +15,30 @@ interface HeaderProps {
   onExportTransactions: () => void; //입 출고 내역 CSV 다운로드
   isExportingTransactions?: boolean; //다운로드 중 로딩 상태
 }
+
+const handleGoogleLogin = async () => {
+  const supabase = getSupabaseBrowserClient();
+  if (!supabase) {
+    alert("현재 포트폴리오 데모 모드입니다.");
+    return;
+  }
+
+  await supabase.auth.signInWithOAuth({
+    provider: "google",
+    options: {
+      redirectTo: `${window.location.origin}/auth/callback`,
+    },
+  });
+};
+
+// 로그아웃 버튼 클릭 시
+const handleLogout = async () => {
+  const supabase = getSupabaseBrowserClient();
+  if (!supabase) return;
+
+  await supabase.auth.signOut();
+  window.location.reload();
+};
 
 export default function Header({
   lang,

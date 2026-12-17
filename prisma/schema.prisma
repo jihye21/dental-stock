@@ -21,6 +21,7 @@ enum Currency {
 model Lab {
   id        String   @id @default(cuid())
   name      String   // 기공소명
+  ownerEmail String? @unique //구글 이메일
   country   String   @default("KR") // 국가 코드 (KR, US 등)
   currency  Currency @default(KRW)  // 기본 사용 통화
   createdAt DateTime @default(now())
@@ -30,6 +31,7 @@ model Lab {
   clinics      Clinic[]
   materials    Material[]
   transactions InventoryTransaction[]
+  cases        DentalCase[]
 }
 
 // --- 2. 사용자 (Supabase Auth 연동용) ---
@@ -41,20 +43,24 @@ model User {
   labId     String
   lab       Lab      @relation(fields: [labId], references: [id], onDelete: Cascade)
   createdAt DateTime @default(now())
+
+  @@index([labId])
 }
 
 // --- 3. 거래처 (치과 병원/의원) ---
 model Clinic {
-  id          String   @id @default(cuid())
-  labId       String
-  lab         Lab      @relation(fields: [labId], references: [id], onDelete: Cascade)
-  name        String   // 치과명 (예: 서울탑치과)
-  isActive    Boolean  @default(true)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id           String                 @id @default(cuid())
+  labId        String
+  lab          Lab                    @relation(fields: [labId], references: [id], onDelete: Cascade)
+  name         String                 // 치과명 (예: 서울탑치과)
+  isActive     Boolean                @default(true)
+  createdAt    DateTime               @default(now())
+  updatedAt    DateTime               @updatedAt
 
   transactions InventoryTransaction[]
+  cases        DentalCase[]
 
+  @@unique([labId, name])
   @@index([labId])
 }
 
@@ -108,4 +114,33 @@ model InventoryTransaction {
   // 최근 7일 출고 빈도 TOP 치과 및 월별 원가 차트 빠른 조회를 위한 복합 인덱스
   @@index([labId, type, createdAt])
   @@index([labId, clinicId, createdAt])
+}
+
+//DentalCase
+model DentalCase {
+  id            String        @id @default(cuid())
+  labId         String        // 기공소 분리용
+  lab           Lab           @relation(fields: [labId], references: [id], onDelete: Cascade)
+  
+  clinicId      String
+  clinic        Clinic        @relation(fields: [clinicId], references: [id], onDelete: Restrict)
+
+  caseNumber    String?       // 엑셀 '순번' (현장 대조용)
+  dueDate       String        // 엑셀 '완성' (YYYY-MM-DD) -> '오늘 출고할 리스트' 기준
+  patientInit   String?       // 엑셀 '환자' 초성 변환값 (예: 'ㅎㄱㄷ') -> 개인정보 보호 + 현장 식별
+  prosthesis    String        // 엑셀 '품명' (FULL ZIR, CA OSSTEM R 등) -> '보철 종류별 수량'
+  toothNumber   String?       // 엑셀 '치식' (문자열 저장)
+  quantity      Int           @default(1) // 엑셀 '수량'
+  
+  // 핵심 관제 필드
+  location      String        @default("접수") // 케이스 위치: 접수 | CAD | 밀링 | 포세린 | 검수 | 출고완료
+  isRemake      Boolean       @default(false) // 불량(리메이크) 여부 -> '불량률' 계산
+  remakeReason  String?       // 리메이크 사유 (마진불량, 교합오류, 쉐이드, 파절, 치과요청 등)
+  
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  @@index([labId])
+  @@index([labId, dueDate])
+  @@index([labId, clinicId])
 }

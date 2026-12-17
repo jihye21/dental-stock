@@ -1,5 +1,34 @@
 export type Language = "ko" | "en";
 export type TransactionMode = "OUT" | "IN";
+export type CaseLocation = '접수' | 'CAD' | '밀링' | '포세린' | '검수' | '출고완료';
+
+export interface DentalCaseItem {
+    id: string;
+    caseNumber?: string | null;
+    dueDate: string;       // YYYY-MM-DD
+    patientInit?: string | null; // 초성 
+    prosthesis: string;    // 보철 종류
+    toothNumber?: string | null;
+    quantity: number;
+    location: CaseLocation;
+    isRemake: boolean;
+    remakeReason?: string | null;
+    clinicId: string;
+    clinic: {
+        id: string;
+        name: string;
+    };
+}
+
+export interface BulkCaseInput {
+    caseNumber?: string;
+    dueDate: string;
+    patientInit?: string;
+    prosthesis: string;
+    toothNumber?: string;
+    quantity: number;
+    clinicName: string;
+}
 
 export interface Clinic {
     id: string;
