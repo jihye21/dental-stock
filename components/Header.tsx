@@ -11,6 +11,7 @@ interface HeaderProps {
   activeView: "cases" | "inventory";
   onToggleLang: () => void;
   onOpenRegisterModal: () => void;
+  onOpenCaseRegisterModal: () => void;
   onOpenBulkModal: () => void;
   onOpenAuditModal: () => void;
   onExportTransactions: () => void; //입 출고 내역 CSV 다운로드
