@@ -1,15 +1,17 @@
 "use client";
 
 import React, { useState, useRef, useEffect } from "react";
-import { Globe, PackagePlus, FileSpreadsheet, Settings, Download,
-  Loader2, ClipboardCheck, } from "lucide-react";
+import { Globe, PackagePlus, ClipboardPlus, FileSpreadsheet, Settings, Download, Loader2, ClipboardCheck,
+} from "lucide-react";
 import { I18N, Language } from "@/types/inventory";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
 interface HeaderProps {
   lang: Language;
+  activeView: "cases" | "inventory";
   onToggleLang: () => void;
   onOpenRegisterModal: () => void;
+  onOpenCaseRegisterModal: () => void;
   onOpenBulkModal: () => void;
   onOpenAuditModal: () => void;
   onExportTransactions: () => void; //입 출고 내역 CSV 다운로드
@@ -19,7 +21,7 @@ interface HeaderProps {
 const handleGoogleLogin = async () => {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) {
-    alert("현재 포트폴리오 데모 모드입니다.");
+    alert("현재 데모 모드입니다.");
     return;
   }
 
@@ -42,8 +44,10 @@ const handleLogout = async () => {
 
 export default function Header({
   lang,
+  activeView,
   onToggleLang,
   onOpenRegisterModal,
+  onOpenCaseRegisterModal,
   onOpenBulkModal,
   onOpenAuditModal,
   onExportTransactions,
@@ -63,6 +67,7 @@ export default function Header({
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
+  const isCaseView = activeView === "cases";
 
   return (
     <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 px-4 py-3 backdrop-blur-xs sm:px-6 sm:py-4">
@@ -81,19 +86,35 @@ export default function Header({
 
         {/* 우측 액션 버튼 */}
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
-          <button
-            type="button"
-            onClick={onOpenRegisterModal}
-            className="flex h-9 items-center gap-1.5 rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white shadow-xs transition active:scale-95 hover:bg-slate-800 sm:h-10 sm:px-3.5 sm:text-sm"
-          >
-            <PackagePlus className="h-4 w-4 shrink-0 text-emerald-400" />
-            <span className="hidden sm:inline">
-              {lang === "ko" ? "바코드 등록" : "Add Barcode"}
-            </span>
-            <span className="sm:hidden">
-              {lang === "ko" ? "등록" : "Add"}
-            </span>
-          </button>
+          {isCaseView ? (
+            <button
+              type="button"
+              onClick={onOpenCaseRegisterModal}
+              className="flex h-9 items-center gap-1.5 rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white shadow-xs transition active:scale-95 hover:bg-slate-800 sm:h-10 sm:px-3.5 sm:text-sm"
+            >
+              <ClipboardPlus className="h-4 w-4 shrink-0 text-blue-400" />
+              <span className="hidden sm:inline">
+                {lang === "ko" ? "의뢰 등록" : "Add Case"}
+              </span>
+              <span className="sm:hidden">
+                {lang === "ko" ? "의뢰" : "Case"}
+              </span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenRegisterModal}
+              className="flex h-9 items-center gap-1.5 rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white shadow-xs transition active:scale-95 hover:bg-slate-800 sm:h-10 sm:px-3.5 sm:text-sm"
+            >
+              <PackagePlus className="h-4 w-4 shrink-0 text-emerald-400" />
+              <span className="hidden sm:inline">
+                {lang === "ko" ? "바코드 등록" : "Add Barcode"}
+              </span>
+              <span className="sm:hidden">
+                {lang === "ko" ? "등록" : "Add"}
+              </span>
+            </button>
+          )}
 
           {/* 설정 드롭다운 메뉴 */}
           <div className="relative" ref={menuRef}>
@@ -104,7 +125,7 @@ export default function Header({
               className={`flex h-9 w-9 items-center justify-center rounded-lg border transition active:scale-95 sm:h-10 sm:w-10 ${isMenuOpen
                   ? "border-slate-300 bg-slate-100 text-slate-900"
                   : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-                }`}
+              }`}
             >
               <Settings className="h-4 w-4 sm:h-5 sm:w-5" />
             </button>
@@ -116,7 +137,7 @@ export default function Header({
                   {lang === "ko" ? "데이터 관리" : "Data Management"}
                 </div>
 
-                 {/* 재고 실사 */}
+                {/* 재고 실사 */}
                 <button
                   type="button"
                   onClick={() => {
@@ -144,7 +165,7 @@ export default function Header({
                     {lang === "ko" ? "엑셀(CSV) 일괄 등록" : "Bulk Import (CSV)"}
                   </span>
                 </button>
-                
+
                 {/* 전체 입·출고 내역 CSV 다운로드 */}
                 <button
                   type="button"
@@ -191,9 +212,9 @@ export default function Header({
                 </button>
               </div>
             )}
-            </div>
           </div>
         </div>
+      </div>
     </header>
   );
 }

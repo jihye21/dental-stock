@@ -20,7 +20,6 @@ interface CaseControlViewProps {
   };
   onUpdateLocation: (id: string, newLocation: CaseLocation) => void;
   onMarkRemake: (id: string, reason: string) => void;
-  onOpenBulkModal: () => void;
 }
 
 const LOCATIONS: CaseLocation[] = [
@@ -47,7 +46,6 @@ export default function CaseControlView({
   analytics,
   onUpdateLocation,
   onMarkRemake,
-  onOpenBulkModal,
 }: CaseControlViewProps) {
   const [viewFilter, setViewFilter] = useState<'TODAY' | 'ALL' | 'REMAKE'>('TODAY');
   const [selectedClinic, setSelectedClinic] = useState<string>('ALL');
@@ -174,8 +172,8 @@ export default function CaseControlView({
             </button>
           </div>
 
-          {/* 우측 컨트롤: 거래처 필터 + 엑셀 일괄등록 버튼 */}
-          <div className="flex items-center gap-2">
+          {/* 우측 컨트롤: 거래처 필터 */}
+          <div className="flex items-center">
             <select
               value={selectedClinic}
               onChange={(e) => setSelectedClinic(e.target.value)}
@@ -188,13 +186,6 @@ export default function CaseControlView({
                 </option>
               ))}
             </select>
-
-            <button
-              onClick={onOpenBulkModal}
-              className="rounded-lg bg-emerald-600 px-3.5 py-1.5 text-sm font-semibold text-white hover:bg-emerald-700"
-            >
-              + 의뢰 엑셀 등록
-            </button>
           </div>
         </div>
 
@@ -251,7 +242,7 @@ export default function CaseControlView({
                         </span>
                       )}
                     </td>
-<td className="whitespace-nowrap px-3 py-3 text-gray-600">
+                    <td className="whitespace-nowrap px-3 py-3 text-gray-600">
                       {item.toothNumber ? `#${item.toothNumber}` : '-'} ·{' '}
                       <span className="font-semibold text-gray-900">
                         {item.quantity}개
