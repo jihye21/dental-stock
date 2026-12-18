@@ -26,8 +26,8 @@ export default function DentalLabDashboard() {
 
   // 뷰 전환 상태
   const [activeView, setActiveView] = useState<"cases" | "inventory">("cases");
-  // Todo: Google OAuth 세션과 연결
-  const isLoggedIn = false;
+  // Todo: Google OAuth 세션과 연결 -> false로 바꾸기
+  const isLoggedIn = true;
 
   const [bulkModalState, setBulkModalState] = useState<{
     isOpen: boolean;
