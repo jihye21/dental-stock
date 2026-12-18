@@ -1,9 +1,10 @@
+// hooks/useCaseData.ts
 'use client';
 
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { CaseLocation, DentalCaseItem, BulkCaseInput } from '@/types/inventory';
 
-// 오늘 날짜 YYYY-MM-DD 반환 (로컬 시간 기준)
+// 오늘 날짜 YYYY-MM-DD 반환
 export function getTodayStr(): string {
   const now = new Date();
   const y = now.getFullYear();
@@ -12,9 +13,8 @@ export function getTodayStr(): string {
   return `${y}-${m}-${d}`;
 }
 
-// 체험 모드용 초기 데모 데이터
-function createDemoCases(): DentalCaseItem[] {
-  const today = getTodayStr();
+// 데모용 초기 데이터
+function createDemoCases(today: string): DentalCaseItem[] {
   return [
     {
       id: 'demo-1',
@@ -76,7 +76,7 @@ function createDemoCases(): DentalCaseItem[] {
       id: 'demo-5',
       caseNumber: '105',
       dueDate: '2026-12-10',
-      patientInit: 'ㅈㄷ현',
+      patientInit: 'ㅈㄷㅎ',
       prosthesis: 'SCRP ZIR',
       toothNumber: '46, 47',
       quantity: 2,
@@ -92,12 +92,17 @@ function createDemoCases(): DentalCaseItem[] {
 export function useCaseData(isLoggedIn: boolean) {
   const [cases, setCases] = useState<DentalCaseItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+  // 상태
+  const [today, setToday] = useState<string>('');
 
   // 초기 데이터 로드
   const fetchCases = useCallback(async () => {
     setLoading(true);
+    const currentToday = getTodayStr();
+    setToday(currentToday);
+
     if (!isLoggedIn) {
-      setCases(createDemoCases());
+      setCases(createDemoCases(currentToday));
       setLoading(false);
       return;
     }
@@ -125,7 +130,7 @@ export function useCaseData(isLoggedIn: boolean) {
       prev.map((c) => (c.id === id ? { ...c, location: newLocation } : c))
     );
 
-    if (!isLoggedIn) return; // 데모 모드는 브라우저 상태만 변경
+    if (!isLoggedIn) return;
 
     await fetch(`/api/cases/${id}`, {
       method: 'PATCH',
@@ -190,8 +195,7 @@ export function useCaseData(isLoggedIn: boolean) {
 
   // 핵심 관제 지표 계산
   const analytics = useMemo(() => {
-    const today = getTodayStr();
-    const todayCases = cases.filter((c) => c.dueDate === today);
+    const todayCases = today ? cases.filter((c) => c.dueDate === today) : [];
     const todayCompletedCount = todayCases.filter(
       (c) => c.location === '출고완료'
     ).length;
@@ -237,7 +241,7 @@ export function useCaseData(isLoggedIn: boolean) {
       remakeReasonStats,
       clinicNames,
     };
-  }, [cases]);
+  }, [cases, today]);
 
   return {
     cases,

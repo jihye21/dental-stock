@@ -1,25 +1,22 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
-import { CheckCircle2, AlertCircle, History, Loader2, RotateCcw, Download } from "lucide-react";
+import { CheckCircle2, AlertCircle, History, Loader2, RotateCcw, ClipboardList, Package,
+} from "lucide-react";
 import Header from "@/components/Header";
 import BarcodeScannerBox from "@/components/BarcodeScannerBox";
 import AnalyticsSection from "@/components/AnalyticsSection";
 import MaterialRegisterModal from "@/components/MaterialRegisterModal";
 import ClinicRegisterModal from "@/components/ClinicRegisterModal";
-import CsvBulkModal from "@/components/CsvBulkModal";
+import CsvBulkModal, { BulkTab } from "@/components/CsvBulkModal";
 import StockAuditModal from "@/components/StockAuditModal";
 
-import {
-  Clinic,
-  I18N,
-  Language,
-  MaterialItem,
-} from "@/types/inventory";
-
+import CaseControlView from "@/components/CaseControlView";
+import { Clinic, I18N, Language, MaterialItem } from "@/types/inventory";
 import { useDashboardData } from "@/hooks/useDashboardData";
 import { useBarcodeScan } from "@/hooks/useBarcodeScan";
 import { useCsvExport } from "@/hooks/useCsvExport";
+import { useCaseData } from "@/hooks/useCaseData";
 
 const TEMP_LAB_ID = "default-dental-lab";
 
@@ -27,8 +24,19 @@ export default function DentalLabDashboard() {
   const [lang, setLang] = useState<Language>("ko");
   const t = I18N[lang];
 
-  // 순수 UI 상태만 남김 (useRef, isLoading, isSubmitting, clinics, inventory, scanLogs, isExporting 제거됨)
-  const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
+  // 뷰 전환 상태
+  const [activeView, setActiveView] = useState<"cases" | "inventory">("cases");
+  // Todo: Google OAuth 세션과 연결 -> false로 바꾸기
+  const isLoggedIn = true;
+
+  const [bulkModalState, setBulkModalState] = useState<{
+    isOpen: boolean;
+    defaultTab: BulkTab;
+  }>({
+    isOpen: false,
+    defaultTab: "cases",
+  });
+
   const [selectedClinicId, setSelectedClinicId] = useState<string>("");
   const [isAuditModalOpen, setIsAuditModalOpen] = useState(false);
 
@@ -65,7 +73,18 @@ export default function DentalLabDashboard() {
     return () => clearTimeout(timer);
   }, [toast]);
 
-  // 1. 서버 데이터 및 정합성 동기화 훅
+  // 기공 의뢰 상태
+  const {
+    cases,
+    loading: casesLoading,
+    analytics: caseAnalytics,
+    updateLocation,
+    markAsRemake,
+    addBulkCases,
+    refreshCases,
+  } = useCaseData(isLoggedIn);
+
+  // 데이터 및 정합성 동기화 훅
   const {
     isLoading,
     cancellingLogId,
@@ -85,7 +104,7 @@ export default function DentalLabDashboard() {
     onToast: setToast,
   });
 
-  // 2. 바코드 스캔 및 중복 방지 훅
+  // 바코드 스캔 및 중복 방지
   const handleUnregisteredBarcode = useCallback((barcode: string) => {
     setRegisterModal({
       isOpen: true,
@@ -102,7 +121,7 @@ export default function DentalLabDashboard() {
     onToast: setToast,
   });
 
-  // 3. CSV 내보내기 훅
+  // CSV 내보내기 훅
   const { isExporting, handleExportCsv } = useCsvExport({
     labId: TEMP_LAB_ID,
     lang,
@@ -122,7 +141,12 @@ export default function DentalLabDashboard() {
             editingMaterial: null,
           })
         }
-        onOpenBulkModal={() => setIsBulkModalOpen(true)}
+        onOpenBulkModal={() =>
+          setBulkModalState({
+            isOpen: true,
+            defaultTab: activeView === "cases" ? "cases" : "materials",
+          })
+        }
         onOpenAuditModal={() => setIsAuditModalOpen(true)}
         onExportTransactions={() => handleExportCsv("transactions")}
         isExportingTransactions={isExporting === "transactions"}
@@ -136,19 +160,25 @@ export default function DentalLabDashboard() {
         onClose={() => setIsAuditModalOpen(false)}
         onSuccess={(msg) => {
           setToast({ type: "success", message: msg });
-          fetchDashboardData(); // 재고 수량 및 입출고 로그 즉시 동기화
+          fetchDashboardData();
         }}
       />
 
       {/* CsvBulkModal 배치 */}
       <CsvBulkModal
-        isOpen={isBulkModalOpen}
+        isOpen={bulkModalState.isOpen}
         lang={lang}
         labId={TEMP_LAB_ID}
-        onClose={() => setIsBulkModalOpen(false)}
+        defaultTab={bulkModalState.defaultTab}
+        isDemoMode={!isLoggedIn}
+        onDemoCasesImport={(items) => {
+          addBulkCases(items);
+        }}
+        onClose={() => setBulkModalState((prev) => ({ ...prev, isOpen: false }))}
         onSuccess={(msg) => {
           setToast({ type: "success", message: msg });
-          fetchDashboardData(); // 등록 후 대시보드 재고 목록 갱신
+          refreshCases();
+          fetchDashboardData();
         }}
       />
 
@@ -181,7 +211,7 @@ export default function DentalLabDashboard() {
         {toast && (
           <div
             className={`fixed top-16 right-3 left-3 z-50 flex items-center gap-2.5 rounded-xl px-4 py-3 text-sm font-medium text-white shadow-2xl transition-all sm:top-20 sm:right-6 sm:left-auto sm:w-auto sm:max-w-md ${toast.type === "error" ? "bg-rose-600" : "bg-slate-900"
-              }`}
+            }`}
           >
             {toast.type === "error" ? (
               <AlertCircle className="h-4 w-4 shrink-0 text-rose-200" />
@@ -192,7 +222,76 @@ export default function DentalLabDashboard() {
           </div>
         )}
 
-        {isLoading ? (
+        {/* 기공 관제 / 자재 재고 뷰 전환 탭 */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-2 shadow-2xs">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setActiveView("cases")}
+              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition ${
+                activeView === "cases"
+                  ? "bg-blue-600 text-white shadow-xs"
+                  : "text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              <ClipboardList className="h-4 w-4" />
+              <span>기공 관제 · 오늘 출고</span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-xs ${
+                  activeView === "cases"
+                    ? "bg-blue-500 text-white"
+                    : "bg-slate-100 text-slate-700"
+                }`}
+              >
+                {caseAnalytics.todayCases.length}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveView("inventory")}
+              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition ${
+                activeView === "inventory"
+                  ? "bg-slate-900 text-white shadow-xs"
+                  : "text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              <Package className="h-4 w-4" />
+              <span>자재 재고 · 바코드</span>
+            </button>
+          </div>
+
+          {!isLoggedIn && (
+            <span className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800">
+              Demo
+            </span>
+          )}
+        </div>
+
+        {/* 기공 관제 뷰 (오늘 출고할 리스트 + 공정 위치 + 엑셀 일괄 등록) */}
+        {activeView === "cases" ? (
+          <CaseControlView
+            cases={cases}
+            loading={casesLoading}
+            analytics={caseAnalytics}
+            onUpdateLocation={(id, newLocation) => {
+              updateLocation(id, newLocation);
+              setToast({
+                type: "success",
+                message: `공정 위치가 '${newLocation}'(으)로 변경되었습니다.`,
+              });
+            }}
+            onMarkRemake={(id, reason) => {
+              markAsRemake(id, reason);
+              setToast({
+                type: "success",
+                message: `리메이크 등록 완료 (사유: ${reason})`,
+              });
+            }}
+            onOpenBulkModal={() =>
+              setBulkModalState({ isOpen: true, defaultTab: "cases" })
+            }
+          />
+        ) : /* 기존 바코드 자재 재고 뷰 */ isLoading ? (
           <div className="flex h-64 flex-col items-center justify-center gap-3 rounded-xl border border-slate-200 bg-white">
             <Loader2 className="h-8 w-8 animate-spin text-blue-600" />
             <p className="text-sm font-medium text-slate-500">
@@ -281,9 +380,9 @@ export default function DentalLabDashboard() {
                           <div className="flex items-center gap-2">
                             <span
                               className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-bold ${log.type === "OUT"
-                                ? "bg-blue-100 text-blue-700"
-                                : "bg-emerald-100 text-emerald-700"
-                                }`}
+                                  ? "bg-blue-100 text-blue-700"
+                                  : "bg-emerald-100 text-emerald-700"
+                              }`}
                             >
                               {log.type === "OUT" ? "출고" : "입고"}
                             </span>
@@ -352,9 +451,9 @@ export default function DentalLabDashboard() {
                             <td className="px-4 py-3">
                               <span
                                 className={`inline-flex rounded-full px-2 py-0.5 text-xs font-semibold ${log.type === "OUT"
-                                  ? "bg-blue-100 text-blue-700"
-                                  : "bg-emerald-100 text-emerald-700"
-                                  }`}
+                                    ? "bg-blue-100 text-blue-700"
+                                    : "bg-emerald-100 text-emerald-700"
+                                }`}
                               >
                                 {log.type === "OUT" ? "출고" : "입고"}
                               </span>
