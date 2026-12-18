@@ -10,6 +10,7 @@ import MaterialRegisterModal from "@/components/MaterialRegisterModal";
 import ClinicRegisterModal from "@/components/ClinicRegisterModal";
 import CsvBulkModal, { BulkTab } from "@/components/CsvBulkModal";
 import StockAuditModal from "@/components/StockAuditModal";
+import CaseRegisterModal from "@/components/CaseRegisterModal";
 
 import CaseControlView from "@/components/CaseControlView";
 import { Clinic, I18N, Language, MaterialItem } from "@/types/inventory";
@@ -36,6 +37,8 @@ export default function DentalLabDashboard() {
     isOpen: false,
     defaultTab: "cases",
   });
+
+  const [isCaseRegisterOpen, setIsCaseRegisterOpen] = useState(false);
 
   const [selectedClinicId, setSelectedClinicId] = useState<string>("");
   const [isAuditModalOpen, setIsAuditModalOpen] = useState(false);
@@ -132,6 +135,7 @@ export default function DentalLabDashboard() {
     <div className="min-h-screen bg-slate-50 pb-10 text-slate-900">
       <Header
         lang={lang}
+        activeView={activeView}
         onToggleLang={() => setLang(lang === "ko" ? "en" : "ko")}
         onOpenRegisterModal={() =>
           setRegisterModal({
@@ -141,6 +145,7 @@ export default function DentalLabDashboard() {
             editingMaterial: null,
           })
         }
+        onOpenCaseRegisterModal={() => setIsCaseRegisterOpen(true)}
         onOpenBulkModal={() =>
           setBulkModalState({
             isOpen: true,
@@ -150,6 +155,21 @@ export default function DentalLabDashboard() {
         onOpenAuditModal={() => setIsAuditModalOpen(true)}
         onExportTransactions={() => handleExportCsv("transactions")}
         isExportingTransactions={isExporting === "transactions"}
+      />
+      
+      <CaseRegisterModal
+        isOpen={isCaseRegisterOpen}
+        lang={lang}
+        labId={TEMP_LAB_ID}
+        clinicNames={caseAnalytics.clinicNames}
+        isDemoMode={!isLoggedIn}
+        onDemoCaseAdd={(item) => addBulkCases([item])}
+        onClose={() => setIsCaseRegisterOpen(false)}
+        onSuccess={(msg) => {
+          setToast({ type: "success", message: msg });
+          refreshCases();
+          fetchDashboardData();
+        }}
       />
 
       <StockAuditModal
@@ -287,9 +307,6 @@ export default function DentalLabDashboard() {
                 message: `리메이크 등록 완료 (사유: ${reason})`,
               });
             }}
-            onOpenBulkModal={() =>
-              setBulkModalState({ isOpen: true, defaultTab: "cases" })
-            }
           />
         ) : /* 기존 바코드 자재 재고 뷰 */ isLoading ? (
           <div className="flex h-64 flex-col items-center justify-center gap-3 rounded-xl border border-slate-200 bg-white">
