@@ -1,7 +1,7 @@
 // components/CsvBulkModal.tsx
 "use client";
 
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import {
   X,
   FileSpreadsheet,
@@ -52,8 +52,7 @@ export default function CsvBulkModal({
   onSuccess,
 }: CsvBulkModalProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [activeTab, setActiveTab] = useState<BulkTab>("materials");
-
+  const [activeTab, setActiveTab] = useState<BulkTab>(defaultTab);
   const [fileName, setFileName] = useState<string>("");
   const [caseRows, setCaseRows] = useState<ParsedDentalCaseRow[]>([]);
   const [materialRows, setMaterialRows] = useState<ParsedMaterialRow[]>([]);
@@ -62,8 +61,6 @@ export default function CsvBulkModal({
   const [duplicateMode, setDuplicateMode] = useState<"skip" | "upsert">("skip");
   const [isUploading, setIsUploading] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
-
-  if (!isOpen) return null;
 
   const resetFileState = () => {
     setFileName("");
@@ -74,6 +71,16 @@ export default function CsvBulkModal({
     setServerError(null);
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
+
+  // 모달이 열릴 때마다 전달받은 defaultTab으로 동기화
+  useEffect(() => {
+    if (isOpen) {
+      setActiveTab(defaultTab);
+      resetFileState();
+    }
+  }, [isOpen, defaultTab]);
+
+  if (!isOpen) return null;
 
   const handleTabChange = (tab: BulkTab) => {
     if (tab === activeTab) return;
@@ -115,10 +122,10 @@ export default function CsvBulkModal({
 
   const validCount =
     activeTab === "cases"
-    ? caseRows.length
-    : activeTab === "materials" 
-      ? materialRows.length 
-      : clinicRows.length;
+      ? caseRows.length
+      : activeTab === "materials"
+        ? materialRows.length
+        : clinicRows.length;
 
   const handleSubmit = async () => {
     if (validCount === 0 || isUploading) return;
@@ -135,7 +142,7 @@ export default function CsvBulkModal({
         //게스트인 경우 브라우저 샌드박스에 즉시 반영
         if(isDemoMode && onDemoCasesImport) {
           onDemoCasesImport(sanitizedItems);
-          const msg = 
+          const msg =
             lang === "ko"
               ? `기공 의뢰 ${sanitizedItems.length}건 등록 완료`
               : `Imported ${sanitizedItems.length} dental cases`;
@@ -146,7 +153,7 @@ export default function CsvBulkModal({
         }
 
         const res = await fetch("/api/cases/bulk", {
-          method: "POST", 
+          method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             labId,
@@ -157,7 +164,7 @@ export default function CsvBulkModal({
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "기공 의뢰 일괄 등록에 실패했습니다.");
 
-        const msg = 
+        const msg =
           lang === "ko"
             ? `기공 의뢰 일괄 등록 완료 (총 ${data.count}건, 환자명 초성 보호 적용)`
             : `Dental cases imported (${data.count} cases)`;
@@ -165,7 +172,7 @@ export default function CsvBulkModal({
         resetFileState();
         onSuccess(msg);
         onClose();
-      }
+      } 
       else if (activeTab === "materials") {
         const res = await fetch("/api/materials/bulk", {
           method: "POST",
@@ -206,7 +213,7 @@ export default function CsvBulkModal({
         const msg =
           lang === "ko"
             ? `거래처 일괄 등록 완료 (신규 ${created}곳${restored > 0 ? `, 복구 ${restored}곳` : ""
-            }, 중복 건너뜀 ${skipped}곳)`
+          }, 중복 건너뜀 ${skipped}곳)`
             : `Clinics imported (Created: ${created}, Skipped: ${skipped})`;
 
         resetFileState();
@@ -236,7 +243,7 @@ export default function CsvBulkModal({
               <p className="text-xs text-slate-500">
                 {lang === "ko"
                   ? "기공 의뢰, 자재 마스터 또는 치과 거래처 목록을 한 번에 등록합니다."
-                  : "Upload a CSV file to bulk register materials or clinics."}
+                  : "Upload a CSV file to bulk register cases, materials, or clinics."}
               </p>
             </div>
           </div>
@@ -251,7 +258,7 @@ export default function CsvBulkModal({
 
         {/* 대상 선택 탭 */}
         <div className="grid grid-cols-3 border-b border-slate-200 bg-slate-50 px-5 pt-2">
-          <button 
+          <button
             type="button"
             onClick={() => handleTabChange("cases")}
             className={`flex items-center justify-center gap-1.5 border-b-2 py-2.5 text-xs font-bold transition ${
@@ -269,7 +276,7 @@ export default function CsvBulkModal({
             className={`flex items-center justify-center gap-2 border-b-2 py-2.5 text-xs font-bold transition ${activeTab === "materials"
                 ? "border-slate-900 text-slate-900"
                 : "border-transparent text-slate-500 hover:text-slate-700"
-              }`}
+            }`}
           >
             <Package className="h-4 w-4" />
             {lang === "ko" ? "자재(바코드) 일괄 등록" : "Materials"}
@@ -280,7 +287,7 @@ export default function CsvBulkModal({
             className={`flex items-center justify-center gap-2 border-b-2 py-2.5 text-xs font-bold transition ${activeTab === "clinics"
                 ? "border-slate-900 text-slate-900"
                 : "border-transparent text-slate-500 hover:text-slate-700"
-              }`}
+            }`}
           >
             <Building2 className="h-4 w-4" />
             {lang === "ko" ? "거래처(치과) 일괄 등록" : "Clinics"}
@@ -297,13 +304,13 @@ export default function CsvBulkModal({
                   ? lang === "ko"
                     ? "1. 기공 의뢰 엑셀(CSV) 표준 양식"
                     : "1. Download Dental Cases Sample CSV"
-                    : activeTab === "materials"
+                  : activeTab === "materials"
                     ? lang === "ko"
-                    ? "1. 자재 등록용 표준 CSV 양식 다운로드"
-                    : "1. Download Material Sample CSV"
-                  : lang === "ko"
-                    ? "1. 거래처 등록용 표준 CSV 양식 다운로드"
-                    : "1. Download Clinic Sample CSV"}
+                      ? "1. 자재 등록용 표준 CSV 양식 다운로드"
+                      : "1. Download Material Sample CSV"
+                    : lang === "ko"
+                      ? "1. 거래처 등록용 표준 CSV 양식 다운로드"
+                      : "1. Download Clinic Sample CSV"}
               </p>
               <p className="mt-0.5 text-slate-600">
                 {lang === "ko"
@@ -315,10 +322,10 @@ export default function CsvBulkModal({
               type="button"
               onClick={
                 activeTab === "cases"
-                ? downloadSampleDentalCaseCsv
-               :activeTab === "materials"
-                  ? downloadSampleMaterialCsv
-                  : downloadSampleClinicCsv
+                  ? downloadSampleDentalCaseCsv
+                :activeTab === "materials"
+                    ? downloadSampleMaterialCsv
+                    : downloadSampleClinicCsv
               }
               className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-blue-200 bg-white px-3 py-2 text-xs font-semibold text-blue-700 shadow-2xs transition hover:bg-blue-50"
             >
@@ -327,7 +334,7 @@ export default function CsvBulkModal({
             </button>
           </div>
 
-          {/* 2단계: 중복 처리 안내 (자재 탭일 때만 선택 옵션 노출) */}
+          {/* 2단계: 안내 또는 중복 처리 옵션 */}
           {activeTab === "cases" ? (
             <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 text-xs text-emerald-900">
               <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
@@ -335,9 +342,8 @@ export default function CsvBulkModal({
                 <p className="font-bold">개인정보 자동 비식별화 및 거래처 자동 연동</p>
                 <p className="text-[11px] leading-relaxed text-emerald-800">
                   • 환자 실명은 서버에 저장되지 않고{" "}
-                  <strong>초성 + 쉐이드</strong>으로 자동 변환됩니다.
-                  <br />• 금액 컬럼은 제외되며, <strong>비고(치과명)</strong>에 신규
-                  거래처가 있으면 자동 등록됩니다.
+                  <strong>초성 + 쉐이드</strong>로 자동 변환됩니다.
+                  <br />• 금액 컬럼은 제외되며, <strong>비고(치과명)</strong>에 신규 거래처가 있으면 자동 등록됩니다.
                 </p>
               </div>
             </div>
@@ -356,33 +362,33 @@ export default function CsvBulkModal({
                   className={`rounded-lg border p-2.5 text-left text-xs transition ${duplicateMode === "skip"
                       ? "border-slate-900 bg-slate-900 text-white"
                       : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-                    }`}
+                  }`}
                 >
                   <div className="font-bold">
                     {lang === "ko" ? "기존 데이터 유지 (건너뛰기)" : "Skip Duplicates"}
                   </div>
                   <div
                     className={`mt-0.5 text-[11px] ${duplicateMode === "skip" ? "text-slate-300" : "text-slate-500"
-                      }`}
+                    }`}
                   >
                     {lang === "ko" ? "신규 바코드만 추가합니다." : "Only insert new barcodes."}
                   </div>
                 </button>
-
+              
                 <button
                   type="button"
                   onClick={() => setDuplicateMode("upsert")}
                   className={`rounded-lg border p-2.5 text-left text-xs transition ${duplicateMode === "upsert"
                       ? "border-slate-900 bg-slate-900 text-white"
                       : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-                    }`}
+                  }`}
                 >
                   <div className="font-bold">
                     {lang === "ko" ? "최신 정보로 덮어쓰기" : "Overwrite (Upsert)"}
                   </div>
                   <div
                     className={`mt-0.5 text-[11px] ${duplicateMode === "upsert" ? "text-slate-300" : "text-slate-500"
-                      }`}
+                    }`}
                   >
                     {lang === "ko"
                       ? "품목명·재고·단가를 CSV 기준으로 갱신합니다."
@@ -408,12 +414,12 @@ export default function CsvBulkModal({
                   ? "2. 기공 의뢰 CSV 파일 선택"
                   : "2. Select Dental Cases CSV File"
               :activeTab === "materials"
-                ? lang === "ko"
-                  ? "3. 자재 CSV 파일 선택"
-                  : "3. Select Material CSV File"
-                : lang === "ko"
-                  ? "2. 거래처 CSV 파일 선택"
-                  : "2. Select Clinic CSV File"}
+                  ? lang === "ko"
+                    ? "3. 자재 CSV 파일 선택"
+                    : "3. Select Material CSV File"
+                  : lang === "ko"
+                    ? "2. 거래처 CSV 파일 선택"
+                    : "2. Select Clinic CSV File"}
             </label>
             <input
               ref={fileInputRef}
@@ -439,8 +445,8 @@ export default function CsvBulkModal({
                 {activeTab === "cases"
                   ? "순번, 접수, 완성(출고일), 환자(초성변환), 품명, 치식, 수량, 단가, 합계, 비고(치과명)"
                 :activeTab === "materials"
-                  ? "바코드, 국문자재명, 영문자재명, 카테고리, 현재재고, 안전재고, 매입단가(KRW), 매입단가(USD)"
-                  : "거래처명(치과명) 단일 열 입력"}
+                    ? "바코드, 국문자재명, 영문자재명, 카테고리, 현재재고, 안전재고, 매입단가(KRW), 매입단가(USD)"
+                    : "거래처명(치과명) 단일 열 입력"}
               </span>
             </button>
           </div>
@@ -466,7 +472,7 @@ export default function CsvBulkModal({
               <span>{serverError}</span>
             </div>
           )}
-          
+
           {/* 기공 의뢰 미리보기 테이블 (초성 자동 변환 결과 확인) */}
           {activeTab === "cases" && caseRows.length > 0 && (
             <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/40 p-3">
@@ -628,7 +634,7 @@ export default function CsvBulkModal({
           >
             {isUploading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
             {lang === "ko"
-              ? `${validCount}${activeTab === "materials" ? "곳" : "건"} 일괄 등록하기`
+              ? `${validCount}${activeTab === "clinics" ? "곳" : "건"} 일괄 등록하기`
               : `Import ${validCount} Items`}
           </button>
         </div>
