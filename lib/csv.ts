@@ -1,3 +1,4 @@
+import * as XLSX from "xlsx"
 import { BulkCaseInput } from "@/types/inventory";
 
 export interface ParsedDentalCaseRow extends BulkCaseInput {
@@ -19,39 +20,139 @@ export interface ParsedClinicRow {
   name: string;
 }
 
+/*
+  xlsx
+*/
+export function readSpreadsheetToGrid(
+  buffer: ArrayBuffer,
+  fileName: string,
+  requiredHeaderKeywords: string[] = []
+): string[][] {
+  const lowerName = fileName.toLowerCase();
+  let workbook: XLSX.WorkBook;
+
+  if(lowerName.endsWith(".csv") || lowerName.endsWith(".txt")) {
+    let text = "";
+    try {
+      text = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+    } catch {
+      text = new TextDecoder("euc-kr").decode(buffer);
+    }
+    text = text.replace(/^\uFEFF/, "");
+    workbook = XLSX.read(text, { type: "string", raw: true });
+  } else {
+    workbook = XLSX.read(buffer, { type: "array", raw: true });
+  }
+
+  if (!workbook.SheetNames.length) return [];
+
+  let targetSheetName = workbook.SheetNames[0];
+  if (requiredHeaderKeywords.length > 0) {
+    for(const name of workbook.SheetNames) {
+      const sheet = workbook.SheetNames[name];
+      const preview = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+        header: 1,
+        defval: "",
+        blankrows: false,
+      });
+      const topRowsText = preview
+        .slice(0, 25)
+        .flat()
+        .map((c)=> String(c ?? "").replace(/\s+/g, ""))
+        .join(" ");
+
+      if (requiredHeaderKeywords.some((kw) => topRowsText.includes(kw))){
+        targetSheetName = name;
+        break;
+      }
+    }
+  }
+
+  const targetSheet = workbook.Sheets[targetSheetName];
+  const rawGrid = XLSX.utils.sheet_to_json<unknown[]>(targetSheet, {
+    header: 1, 
+    defval: "",
+    blankrows: false,
+  });
+
+  return rawGrid.map((row) =>
+    (Array.isArray(row) ? row : []).map((cell) =>
+      cell === null || cell === undefined ? "" : String(cell).trim()
+    ) 
+  );
+}
+
+/* 헤더 행 탐색 */
+function findHeaderRowIndex(grid: string[][], keywords: string[]): number {
+  const maxScan = Math.min(grid.length, 25);
+  for (let r = 0; r < maxScan; r++) {
+    const normalizedCells = grid[r].map((c) => c.replace(/\s+/g, "").toLowerCase());
+    const matchCount = keywords.filter((kw) =>
+      normalizedCells.some((cell) => cell.includes(kw.toLowerCase()))
+    ).length;
+    if(matchCount >= 1) {
+      return r;
+    }
+  }
+  return 0;
+}
 /**
- * CSV 문자열을 파싱하여 자재 데이터 배열로 변환
+ * 파일을 파싱하여 자재 데이터 배열로 변환
  */
-export function parseMaterialCsv(csvText: string): {
+export function parseMaterialFile(
+  buffer: ArrayBuffer,
+  fileName: string
+): {
   validRows: ParsedMaterialRow[];
   errors: string[];
 } {
-  const cleanText = csvText.replace(/^\uFEFF/, "").trim();
-  const lines = cleanText.split(/\r?\n/).filter((line) => line.trim() !== "");
-
-  if (lines.length < 2) {
+  const grid = readSpreadsheetToGrid(buffer, fileName, ["바코드", "자재"]);
+  if (grid.length < 2) {
     return {
       validRows: [],
       errors: ["데이터가 없습니다. 헤더와 최소 1개 이상의 행이 필요합니다."],
     };
   }
 
+  const headerIdx = findHeaderRowIndex(grid, ["바코드", "국문자재명", "자재명"]);
+  const headers = grid[headerIdx].map((h) => h.replace(/\s+/g, ""));
+  
+  const idxBarcode = headers.findIndex((h) => h.includes("바코드"));
+  const idxName = headers.findIndex((h) => h.includes("국문") || h.includes("자재명"));
+  const idxNameEn = headers.findIndex((h) => h.includes("영문"));
+  const idxCat = headers.findIndex((h) => h.includes("카테고리") || h.includes("분류"));
+  const idxStock = headers.findIndex((h) => h.includes("현재재고") || h === "재고");
+  const idxSafe = headers.findIndex((h) => h.includes("안전재고"));
+  const idxKrw = headers.findIndex((h) => h.includes("KRW") || h.includes("원화") || h.includes("매입단가"));
+  const idxUsd = headers.findIndex((h) => h.includes("USD") || h.includes("달러"));
+
+  const colBarcode = idxBarcode !== -1 ? idxBarcode : 0;
+  const colName = idxName !== -1 ? idxName : 1;
+  const colNameEn = idxNameEn !== -1 ? idxNameEn : 2;
+  const colCat = idxCat !== -1 ? idxCat : 3;
+  const colStock = idxStock !== -1 ? idxStock : 4;
+  const colSafe = idxSafe !== -1 ? idxSafe : 5;
+  const colKrw = idxKrw !== -1 ? idxKrw : 6;
+  const colUsd = idxUsd !== -1 ? idxUsd : 7;
+
   const validRows: ParsedMaterialRow[] = [];
   const errors: string[] = [];
 
-  for (let i = 1; i < lines.length; i++) {
-    const cols = splitCsvLine(lines[i]);
+  for (let i = headerIdx + 1; i < grid.length; i++) {
+    const cols = grid[i];
+    if (cols.every((c) => c === "")) continue;
     const rowNum = i + 1;
 
-    const barcode = (cols[0] || "").trim().toUpperCase();
-    const name = (cols[1] || "").trim();
-    const nameEn = (cols[2] || "").trim();
-    const category = (cols[3] || "기타").trim();
-    const stock = Number((cols[4] || "0").replace(/,/g, "").trim());
-    const safeStock = Number((cols[5] || "10").replace(/,/g, "").trim());
-    const unitCostKRW = Number((cols[6] || "0").replace(/,/g, "").trim());
-    const unitCostUSD = Number((cols[7] || "0").replace(/,/g, "").trim());
+    const barcode = (cols[colBarcode] || "").trim().toUpperCase();
+    const name = (cols[colName] || "").trim();
+    const nameEn = (cols[colNameEn] || "").trim();
+    const category = (cols[colCat] || "기타").trim();
+    const stock = Number((cols[colStock] || "0").replace(/,/g, "").trim());
+    const safeStock = Number((cols[colSafe] || "10").replace(/,/g, "").trim());
+    const unitCostKRW = Number((cols[colKrw] || "0").replace(/,/g, "").trim());
+    const unitCostUSD = Number((cols[colUsd] || "0").replace(/,/g, "").trim());
 
+    if (!barcode || !name) continue;
     if (!barcode || !name) {
       errors.push(`${rowNum}행: 바코드와 국문 자재명은 필수입니다.`);
       continue;
@@ -77,165 +178,67 @@ export function parseMaterialCsv(csvText: string): {
   return { validRows, errors };
 }
 
-/**
- * CSV 열 분리
- */
-function splitCsvLine(line: string): string[] {
-  const result: string[] = [];
-  let current = "";
-  let inQuotes = false;
-
-  for (let i = 0; i < line.length; i++) {
-    const char = line[i];
-    if (char === '"') {
-      if (inQuotes && line[i + 1] === '"') {
-        current += '"';
-        i++;
-      } else {
-        inQuotes = !inQuotes;
-      }
-    } else if (char === "," && !inQuotes) {
-      result.push(current);
-      current = "";
-    } else {
-      current += char;
-    }
-  }
-  result.push(current);
-  return result;
-}
-
-/**
- * 엑셀 호환 CSV 파일로 다운로드
- */
-export function downloadCsvFile(filename: string, headers: string[], rows: (string | number)[][]) {
-  const escapeCell = (val: string | number | null | undefined) => {
-    const str = String(val ?? "");
-    if (str.includes(",") || str.includes('"') || str.includes("\n")) {
-      return `"${str.replace(/"/g, '""')}"`;
-    }
-    return str;
-  };
-
-  const csvContent =
-    "\uFEFF" +
-    [headers.map(escapeCell).join(","), ...rows.map((row) => row.map(escapeCell).join(","))].join(
-      "\r\n"
-    );
-
-  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.setAttribute("download", filename);
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
-}
-
-/**
- * 자재 일괄 등록용 샘플 CSV 양식 다운로드
- */
-export function downloadSampleMaterialCsv() {
-  const headers = [
-    "바코드*",
-    "국문자재명*",
-    "영문자재명",
-    "카테고리",
-    "현재재고",
-    "안전재고",
-    "매입단가_KRW",
-    "매입단가_USD",
-  ];
-  const sampleRows = [
-    ["ZIR-A2-98", "지르코니아 블록 A2 (98mm)", "Zirconia Block A2", "보철", 15, 5, 45000, 35.5],
-    ["IMP-TI-45", "티타늄 환봉 4.5mm", "Titanium Rod 4.5mm", "임플란트", 30, 10, 18000, 14.0],
-    ["CER-GLZ-10", "세라믹 글레이즈 파우더", "Ceramic Glaze Powder", "세라믹", 8, 3, 62000, 48.0],
-  ];
-
-  downloadCsvFile("dental-stock-sample-template.csv", headers, sampleRows);
-}
-
-/**
- * CSV 문자열을 파싱하여 거래처 데이터 배열로 변환
- */
-export function parseClinicCsv(csvText: string): {
-  validRows: ParsedClinicRow[];
-  errors: string[];
-} {
-  const cleanText = csvText.replace(/^\uFEFF/, "").trim();
-  const lines = cleanText.split(/\r?\n/).filter((line) => line.trim() !== "");
-
-  if (lines.length < 2) {
+/* 거래처 파싱 */
+export function parseClinicFile(
+  buffer: ArrayBuffer, 
+  fileName: string
+): { validRows: ParsedClinicRow[]; errors: string[] } {
+  const grid = readSpreadsheetToGrid(buffer, fileName, ["거래처", "치과"]);
+  if (grid.length < 2) {
     return {
       validRows: [],
       errors: ["데이터가 없습니다. 헤더와 최소 1개 이상의 거래처가 필요합니다."],
     };
   }
 
+  const headerIdx = findHeaderRowIndex(grid, ["거래처", "치과"]);
+  const headers = grid[headerIdx].map((h) => h.replace(/\s+/g, ""));
+  const idxName = headers.findIndex((h) => h.includes("거래처") || h.includes("치과"));
+  const colName = idxName !== -1 ? idxName : 0;
+
   const validRows: ParsedClinicRow[] = [];
   const errors: string[] = [];
 
-  for (let i = 1; i < lines.length; i++) {
-    const cols = splitCsvLine(lines[i]);
-    const rowNum = i + 1;
-    const name = (cols[0] || "").trim();
-
-    if (!name) {
-      errors.push(`${rowNum}행: 거래처명(치과명)이 비어 있습니다.`);
-      continue;
-    }
-
+  for ( let i = headerIdx + 1; i < grid.length; i++) {
+    const cols = grid[1];
+    if (cols.every((c) => c === "")) continue;
+    const name = (cols[colName] || "").trim();
+    if(!name) continue;
     validRows.push({ name });
   }
-
   return { validRows, errors };
 }
 
-/**
- * 거래처(치과) 일괄 등록용 샘플 CSV 양식 다운로드
- */
-export function downloadSampleClinicCsv() {
-  const headers = ["거래처명_치과명(필수)"];
-  const sampleRows = [
-    ["서울탑치과의원"],
-    ["연세바른치과"],
-    ["강남미소치과병원"],
-  ];
-
-  downloadCsvFile("dental-stock-clinics-template.csv", headers, sampleRows);
-}
-
-/**
- * 실전 기공 의뢰 CSV 문자열 파싱 (병합/생략된 완성일·치과명 자동 상속 지원)
- * 헤더 순서: 순번, 접수, 완성, 환자, 품명, 치식, 수량, 기공단가, 합계, 비고(치과명)
- */
-export function parseDentalCaseCsv(
-  csvText: string,
+/* 파일 기반 의뢰 파싱 */
+export function parseDentalCaseFile(
+  buffer: ArrayBuffer,
+  fileName: string,
   defaultClinicName = "미지정 치과"
 ): {
   validRows: ParsedDentalCaseRow[];
   errors: string[];
 } {
-  const cleanText = csvText.replace(/^\uFEFF/, "").trim();
-  const lines = cleanText.split(/\r?\n/);
+  const grid = readSpreadsheetToGrid(buffer, fileName, ["품명", "환자", "완성"]);
 
-  if (lines.length < 2) {
+  if(grid.length < 2) {
     return {
       validRows: [],
       errors: ["데이터가 없습니다. 최소 1개 이상의 의뢰 내역이 필요합니다."],
     };
   }
 
-  const headers = splitCsvLine(lines[0]).map((h) => h.trim());
-  const idxSeq = headers.findIndex((h) => h.includes("순번"));
-  const idxDue = headers.findIndex((h) => h.includes("완성"));
-  const idxPatient = headers.findIndex((h) => h.includes("환자"));
-  const idxProsthesis = headers.findIndex((h) => h.includes("품명"));
-  const idxTooth = headers.findIndex((h) => h.includes("치식"));
+  const headerIdx = findHeaderRowIndex(grid, ["품명", "보철", "환자"]);
+  const headers = grid[headerIdx].map((h) => h.replace(/\s+/g, ""));
+
+  const idxSeq = headers.findIndex((h) => h.includes("순번") || h === "no" || h === "번호");
+  const idxDue = headers.findIndex((h) => h.includes("완성")) || h.includes("출고") || h.includes("납기"));
+  const idxPatient = headers.findIndex((h) => h.includes("환자") || h.includes("성명"));
+  const idxProsthesis = headers.findIndex((h) => h.includes("품명") || h.includes("보철") || h.includes("항목"));
+  const idxTooth = headers.findIndex((h) => h.includes("치식") || h.includes("치아"));
   const idxQty = headers.findIndex((h) => h.includes("수량"));
-  const idxClinic = headers.findIndex((h) => h.includes("비고") || h.includes("치과"));
+  const idxClinic = headers.findIndex(
+    (h) => h.includes("비고") || h.includes("치과") || h.includes("거래처")
+  );
 
   const colSeq = idxSeq !== -1 ? idxSeq : 0;
   const colDue = idxDue !== -1 ? idxDue : 2;
@@ -258,24 +261,32 @@ export function parseDentalCaseCsv(
 
   const extractedRows: RawRow[] = [];
   let firstFoundClinic = "";
+  const summaryKeywords = ["합계", "소계", "총계", "이월", "누계", "total"];
 
-  for (let i = 1; i < lines.length; i++) {
-    const cols = splitCsvLine(lines[i]);
-    if (cols.every((c) => c.trim() === "")) continue;
+  for (let i = headerIdx + 1; i < grid.length; i++) {
+    const cols = grid[i];
+    if (cols.every((c) => c === "")) continue;
 
+    const seqVal = (cols[colSeq] || "").trim();
     const prosthesis = (cols[colProsthesis] || "").trim();
     const rawPatient = (cols[colPatient] || "").trim();
     const clinicName = (cols[colClinic] || "").trim();
+
+  const rowJoined = `${seqVal} ${prosthesis} ${rawPatient}`.replace(/\s+/g, "").toLowerCase();
+    if (summaryKeywords.some((kw) => rowJoined.includes(kw))) {
+      continue;
+    }
 
     if (clinicName && !firstFoundClinic) {
       firstFoundClinic = clinicName;
     }
 
-    if (!prosthesis && !rawPatient) continue;
+    
+  if (!prosthesis && !rawPatient) continue;
 
     extractedRows.push({
       rowNum: i + 1,
-      caseNumber: (cols[colSeq] || "").trim(),
+      caseNumber: seqVal,
       rawDueDate: (cols[colDue] || "").trim(),
       rawPatient,
       prosthesis,
@@ -283,6 +294,15 @@ export function parseDentalCaseCsv(
       rawQty: (cols[colQty] || "1").replace(/,/g, "").trim(),
       clinicName,
     });
+  }
+
+  if (extractedRows.length === 0) {
+    return {
+      validRows: [],
+      errors: [
+        "인식된 기공 의뢰 데이터가 없습니다. 엑셀 표에 '품명' 또는 '환자' 열이 포함되어 있는지 확인해 주세요.",
+      ],
+    };
   }
 
   const validRows: ParsedDentalCaseRow[] = [];
@@ -298,7 +318,7 @@ export function parseDentalCaseCsv(
       return;
     }
 
-    const quantity = Number(row.rawQty);
+    const quantity = row.rawQty === "" ? 1 : Number(row.rawQty);
     if (isNaN(quantity) || quantity <= 0) {
       errors.push(`${row.rowNum}행 (${row.prosthesis}): 수량은 최소 1 이상의 숫자여야 합니다.`);
       return;
@@ -325,9 +345,68 @@ export function parseDentalCaseCsv(
 
   return { validRows, errors };
 }
-/**
- * 기공 의뢰 일괄 등록용 샘플 CSV 양식 다운로드
- */
+
+/* 엑셀 호환 csv 파일로 다운로드 */
+export function downloadCsvFile(filename: string, headers: string[], rows: (string | number)[][]) {
+  const escapeCell = (val: string | number | null | undefined) => {
+    const str = String(val ?? "");
+    if (str.includes(",") || str.includes('"') || str.includes("\n")) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  };
+
+  const csvContent =
+    "\uFEFF" +
+    [headers.map(escapeCell).join(","), ...rows.map((row) => row.map(escapeCell).join(","))].join(
+      "\r\n"
+    );
+
+  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.setAttribute("download", filename);
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+/* 자재 일괄 등록용 csv 양식 */
+export function downloadSampleMaterialCsv() {
+  const headers = [
+    "바코드*",
+    "국문자재명*",
+    "영문자재명",
+    "카테고리",
+    "현재재고",
+    "안전재고",
+    "매입단가_KRW",
+    "매입단가_USD",
+  ];
+  const sampleRows = [
+    ["ZIR-A2-98", "지르코니아 블록 A2 (98mm)", "Zirconia Block A2", "보철", 15, 5, 45000, 35.5],
+    ["IMP-TI-45", "티타늄 환봉 4.5mm", "Titanium Rod 4.5mm", "임플란트", 30, 10, 18000, 14.0],
+    ["CER-GLZ-10", "세라믹 글레이즈 파우더", "Ceramic Glaze Powder", "세라믹", 8, 3, 62000, 48.0],
+  ];
+
+  downloadCsvFile("dental-stock-sample-template.csv", headers, sampleRows);
+}
+
+/* 거래처 일괄 등록용 csv */
+export function downloadSampleClinicCsv() {
+  const headers = ["거래처명_치과명(필수)"];
+  const sampleRows = [
+    ["서울탑치과의원"],
+    ["연세바른치과"],
+    ["강남미소치과병원"],
+  ];
+
+  downloadCsvFile("dental-stock-clinics-template.csv", headers, sampleRows);
+}
+
+/* 기공 의뢰 일괄 등록용 샘플 */
 export function downloadSampleDentalCaseCsv() {
   const headers = [
     "순번",
@@ -410,6 +489,19 @@ function normalizeDate(raw: string): string {
   const now = new Date();
   const currentYear = String(now.getFullYear());
   const currentMonth = String(now.getMonth() + 1).padStart(2, "0");
+
+  // 엑셀 날짜 시리얼 숫자 대응
+  if (/^\d{5}$/.test(cleaned)) {
+    const serial = Number(cleaned);
+    if (serial > 30000 && serial < 70000) {
+      const utcDays = Math.floor(serial - 25569);
+      const date = new Date(utcDays * 86400 * 1000);
+      const y = date.getUTCFullYear();
+      const m = String(date.getUTCMonth() + 1).padStart(2, "0");
+      const d = String(date.getUTCDate()).padStart(2, "0");
+      return `${y}-${m}-${d}`;
+    }
+  }
 
   // 일
   if (/^\d{1,2}$/.test(cleaned)) {

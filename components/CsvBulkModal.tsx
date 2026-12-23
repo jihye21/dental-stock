@@ -17,9 +17,9 @@ import {
 } from "lucide-react";
 import { Language, BulkCaseInput } from "@/types/inventory";
 import {
-  parseMaterialCsv,
-  parseClinicCsv,
-  parseDentalCaseCsv,
+  parseMaterialFile,
+  parseClinicFile,
+  parseDentalCaseFile,
   downloadSampleMaterialCsv,
   downloadSampleClinicCsv,
   downloadSampleDentalCaseCsv,
@@ -102,22 +102,32 @@ export default function CsvBulkModal({
 
     const reader = new FileReader();
     reader.onload = (event) => {
-      const text = String(event.target?.result || "");
-      if (activeTab === "cases") {
-        const { validRows, errors } = parseDentalCaseCsv(text);
-        setCaseRows(validRows);
-        setParseErrors(errors);
-      } else if (activeTab === "materials") {
-        const { validRows, errors } = parseMaterialCsv(text);
-        setMaterialRows(validRows);
-        setParseErrors(errors);
-      } else {
-        const { validRows, errors } = parseClinicCsv(text);
-        setClinicRows(validRows);
-        setParseErrors(errors);
+      const buffer = event.target?.result as ArrayBuffer;
+      if (!buffer) return;
+
+      try {
+        if (activeTab === "cases") {
+          const { validRows, errors } = parseDentalCaseFile(buffer, file.name);
+          setCaseRows(validRows);
+          setParseErrors(errors);
+        } else if (activeTab === "materials") {
+          const { validRows, errors } = parseMaterialFile(buffer, file.name);
+          setMaterialRows(validRows);
+          setParseErrors(errors);
+        } else {
+          const { validRows, errors } = parseClinicFile(buffer, file.name);
+          setClinicRows(validRows);
+          setParseErrors(errors);
+        }
+      } catch (err) {
+        setServerError(
+          err instanceof Error
+            ? `파일 분석 오류: ${err.message}`
+            : "엑셀 파일을 읽는 중 오류가 발생했습니다."
+        );
       }
     };
-    reader.readAsText(file, "UTF-8");
+    reader.readAsArrayBuffer(file);
   };
 
   const validCount =
@@ -424,7 +434,7 @@ export default function CsvBulkModal({
             <input
               ref={fileInputRef}
               type="file"
-              accept=".csv,text/csv"
+              accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv"
               onChange={handleFileChange}
               className="hidden"
             />
