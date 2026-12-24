@@ -28,6 +28,8 @@ export interface BulkCaseInput {
     toothNumber?: string;
     quantity: number;
     clinicName: string;
+    isRemake?: boolean;
+    remakeReason?: string;
 }
 
 export interface Clinic {

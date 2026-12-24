@@ -1,8 +1,11 @@
 import * as XLSX from "xlsx"
 import { BulkCaseInput } from "@/types/inventory";
+import { flushAllTraces } from "next/dist/trace";
+import { Familjen_Grotesk } from "next/font/google";
 
 export interface ParsedDentalCaseRow extends BulkCaseInput {
   rawPatient?: string;
+  memo?: string;
 }
 
 export interface ParsedMaterialRow {
@@ -27,7 +30,7 @@ export function readSpreadsheetToGrid(
   buffer: ArrayBuffer,
   fileName: string,
   requiredHeaderKeywords: string[] = []
-): string[][] {
+): { grid: string[][]; sheetName: string } {
   const lowerName = fileName.toLowerCase();
   let workbook: XLSX.WorkBook;
 
@@ -44,12 +47,12 @@ export function readSpreadsheetToGrid(
     workbook = XLSX.read(buffer, { type: "array", raw: true });
   }
 
-  if (!workbook.SheetNames.length) return [];
+  if (!workbook.SheetNames.length) return { grid: [], sheetName: "" };
 
   let targetSheetName = workbook.SheetNames[0];
   if (requiredHeaderKeywords.length > 0) {
     for(const name of workbook.SheetNames) {
-      const sheet = workbook.SheetNames[name];
+      const sheet = workbook.Sheets[name];
       const preview = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
         header: 1,
         defval: "",
@@ -75,11 +78,13 @@ export function readSpreadsheetToGrid(
     blankrows: false,
   });
 
-  return rawGrid.map((row) =>
-    (Array.isArray(row) ? row : []).map((cell) =>
+  const grid = rawGrid.map((row) =>
+    (Array.isArray(row) ? row: []).map((cell) =>
       cell === null || cell === undefined ? "" : String(cell).trim()
-    ) 
+    )
   );
+
+  return { grid, sheetName: targetSheetName };
 }
 
 /* 헤더 행 탐색 */
@@ -96,6 +101,202 @@ function findHeaderRowIndex(grid: string[][], keywords: string[]): number {
   }
   return 0;
 }
+
+/* 파일명 시트명에서 거래처 이름 추론*/
+export function inferClinicNameFromFile(fileName: string, sheetName?: string): string{
+  const cleanSheet = (sheetName || "").trim();
+  if(cleanSheet && !/^sheet\d*$/i.test(cleanSheet) && !/^\d+월$/.test(cleanSheet)) {
+    const clinicMatch = cleanSheet.match(/([가-힣A-Za-z0-9]+치과(?:의원|병원)?)/);
+    if(clinicMatch) return clinicMatch[1];
+  }
+
+  const baseName = fileName.replace(/\.[^.]+$/, "").trim();
+  const fileClinicMatch = baseName.match(/([가-힣A-Za-z0-9]+치과(?:의원|병원)?)/);
+  if (fileClinicMatch) return fileClinicMatch[1];
+
+  return "";
+}
+
+/* 비고란 텍스트 구분: 거래처 or 메모 */
+function isNoteOrRemakeText(text: string): boolean {
+  const upper = text.toUpperCase();
+  const memoKeywords = [
+    "REMAKE", 
+    "리메이크", 
+    "재제작",
+    "스캔", 
+    "완성",
+    "수정",
+    "교합", 
+    "마진", 
+    "쉐이드", 
+    "파절",
+    "급",
+    "보류", 
+    "SCAN",
+  ];
+  if (memoKeywords.some((kw) => upper.includes(kw))) return true;
+  if (text.includes(", ") || text.includes("?")) return true;
+  return false;
+}
+
+/* 기공 의뢰 파싱 */
+export function parseDentalCaseFile(
+  buffer: ArrayBuffer,
+  fileName: string,
+  overrideClinicName?: string
+): {
+  validRows: ParsedDentalCaseRow[];
+  errors: string[];
+  detectedClinicName: string;
+} {
+  const { grid, sheetName } = readSpreadsheetToGrid(buffer, fileName, ["품명", "환자", "완성"]);
+  const inferredClinic = 
+    (overrideClinicName || "").trim() ||
+    inferClinicNameFromFile(fileName, sheetName) ||
+    "미지정 치과";
+
+  if (grid.length < 2) {
+    return {
+      validRows: [],
+      errors: ["데이터가 없습니다. 최소 1개 이상의 의뢰 내역이 필요합니다."],
+      detectedClinicName: inferredClinic,
+    };
+  }
+
+  const headerIdx = findHeaderRowIndex(grid, ["품명", "보철", "환자"]);
+  const headers = grid[headerIdx].map((h) => h.replace(/\s+/g, ""));
+
+  const idxSeq = headers.findIndex((h) => h.includes("순번") || h === "no" || h === "번호");
+  const idxDue = headers.findIndex((h) => h.includes("완성") || h.includes("출고") || h.includes("납기"));
+  const idxPatient = headers.findIndex((h) => h.includes("환자") || h.includes("성명"));
+  const idxProsthesis = headers.findIndex((h) => h.includes("품명") || h.includes("보철") || h.includes("항목"));
+  const idxTooth = headers.findIndex((h) => h.includes("치식") || h.includes("치아"));
+  const idxQty = headers.findIndex((h) => h.includes("수량"));
+  const idxClinicCol = headers.findIndex((h) => h.includes("치과") || h.includes("거래처"));
+  const idxNoteCol = headers.findIndex((h) => h.includes("비고") || h.includes("메모"));
+
+  const colSeq = idxSeq !== -1 ? idxSeq : 0;
+  const colDue = idxDue !== -1 ? idxDue : 2;
+  const colPatient = idxPatient !== -1 ? idxPatient : 3;
+  const colProsthesis = idxProsthesis !== -1 ? idxProsthesis : 4;
+  const colTooth = idxTooth !== -1 ? idxTooth : 5;
+  const colQty = idxQty !== -1 ? idxQty : 6;
+  const colNote = idxNoteCol !== -1 ? idxNoteCol : idxClinicCol !== -1 ? idxClinicCol : 9;
+
+  interface RawRow {
+    rowNum: number;
+    caseNumber: string;
+    rawDueDate: string;
+    rawPatient: string;
+    prosthesis: string;
+    toothNumber: string;
+    rawQty: string;
+    explicitClinic: string;
+    rawNote: string;
+  }
+
+  const extractedRows: RawRow[] = [];
+  let firstFoundClinic = "";
+  const summaryKeywords = ["합계", "소계", "총계", "이월", "누계", "total"];
+
+  for (let i = headerIdx + 1; i < grid.length; i++){
+    const cols = grid[i];
+    if (cols.every((c) => c === "")) continue;
+
+    const seqVal = (cols[colSeq] || "").trim();
+    const prosthesis = (cols[colProsthesis] || "").trim();
+    const rawPatient = (cols[colPatient] || "").trim();
+    const explicitClinic = idxClinicCol !== -1 ? (cols[idxClinicCol] || "").trim() : "";
+    const rawNote = (cols[colNote] || "").trim();
+
+    const rowJoined = `${seqVal} ${prosthesis} ${rawPatient}`.replace(/\s+/g, "").toLowerCase();
+    if(summaryKeywords.some((kw) => rowJoined.includes(kw))) {
+      continue;
+    }
+    
+    const candidateClinic = 
+      explicitClinic || (rawNote && !isNoteOrRemakeText(rawNote) ? rawNote : "");
+
+    if (candidateClinic && !firstFoundClinic) {
+      firstFoundClinic = candidateClinic;
+    }
+
+    if (!prosthesis && !rawPatient) continue;
+
+    extractedRows.push({
+      rowNum: i + 1,
+      caseNumber: seqVal,
+      rawDueDate: (cols[colDue] || "").trim(),
+      rawPatient,
+      prosthesis,
+      toothNumber: (cols[colTooth] || "").trim(),
+      rawQty: (cols[colQty] || "1").replace(/,/g, "").trim(),
+      explicitClinic: candidateClinic,
+      rawNote,
+    });
+  }
+
+  if(extractedRows.length === 0) {
+    return {
+      validRows: [],
+      errors: ["인식된 기공 의뢰 데이터가 없습니다. '품명' 또는 '환자' 열을 확인해 주세요."],
+      detectedClinicName: inferredClinic,
+    };
+  }
+
+  const validRows: ParsedDentalCaseRow[] = [];
+  const errors: string[] = [];
+  const todayStr = new Date().toISOString().slice(0, 10);
+
+  let lastDueDate = todayStr;
+  let lastClinicName = 
+    (overrideClinicName || "").trim() || firstFoundClinic || inferredClinic;
+
+  extractedRows.forEach((row, idx) => {
+    if(!row.prosthesis){
+      errors.push(`${row.rowNum}행: 품명(보철종류)이 비어있습니다.`);
+      return;
+    }
+
+    const quantity = row.rawQty === "" ? 1 : Number(row.rawQty);
+    if (isNaN(quantity) || quantity <= 0) {
+      errors.push(`${row.rowNum}행 (${row.prosthesis}: 수량은 최소 1 이상의 숫자여야 합니다.`);
+      return;
+    }
+
+    if (row.rawDueDate) {
+      lastDueDate = normalizeDate(row.rawDueDate);
+    }
+    if (!overrideClinicName && row.explicitClinic) {
+      lastClinicName = row.explicitClinic;
+    }
+
+    // 비고란에서 REMAKE 여부 판별
+    const noteUpper = row.rawNote.toUpperCase();
+    const isRemake = 
+      noteUpper.includes("REMAKE") ||
+      row.rawNote.includes("리메이크") || 
+      row.rawNote.includes("재제작");
+
+    validRows.push({
+      caseNumber: row.caseNumber || String(idx + 1),
+      dueDate: lastDueDate,
+      rawPatient: row.rawPatient || undefined,
+      patientInit: row.rawPatient ? getInitials(row.rawPatient) : undefined,
+      prosthesis: row.prosthesis,
+      toothNumber: row.toothNumber || undefined,
+      quantity: Math.floor(quantity),
+      clinicName: lastClinicName,
+      isRemake,
+      remakeReason: isRemake ? row.rawNote : undefined,
+      memo: row.rawNote || undefined,
+    });
+  });
+
+  return { validRows, errors, detectedClinicName: lastClinicName };
+}
+
 /**
  * 파일을 파싱하여 자재 데이터 배열로 변환
  */
@@ -106,7 +307,7 @@ export function parseMaterialFile(
   validRows: ParsedMaterialRow[];
   errors: string[];
 } {
-  const grid = readSpreadsheetToGrid(buffer, fileName, ["바코드", "자재"]);
+  const { grid } = readSpreadsheetToGrid(buffer, fileName, ["바코드", "자재"]);
   if (grid.length < 2) {
     return {
       validRows: [],
@@ -183,7 +384,7 @@ export function parseClinicFile(
   buffer: ArrayBuffer, 
   fileName: string
 ): { validRows: ParsedClinicRow[]; errors: string[] } {
-  const grid = readSpreadsheetToGrid(buffer, fileName, ["거래처", "치과"]);
+  const { grid } = readSpreadsheetToGrid(buffer, fileName, ["거래처", "치과"]);
   if (grid.length < 2) {
     return {
       validRows: [],
@@ -206,143 +407,6 @@ export function parseClinicFile(
     if(!name) continue;
     validRows.push({ name });
   }
-  return { validRows, errors };
-}
-
-/* 파일 기반 의뢰 파싱 */
-export function parseDentalCaseFile(
-  buffer: ArrayBuffer,
-  fileName: string,
-  defaultClinicName = "미지정 치과"
-): {
-  validRows: ParsedDentalCaseRow[];
-  errors: string[];
-} {
-  const grid = readSpreadsheetToGrid(buffer, fileName, ["품명", "환자", "완성"]);
-
-  if(grid.length < 2) {
-    return {
-      validRows: [],
-      errors: ["데이터가 없습니다. 최소 1개 이상의 의뢰 내역이 필요합니다."],
-    };
-  }
-
-  const headerIdx = findHeaderRowIndex(grid, ["품명", "보철", "환자"]);
-  const headers = grid[headerIdx].map((h) => h.replace(/\s+/g, ""));
-
-  const idxSeq = headers.findIndex((h) => h.includes("순번") || h === "no" || h === "번호");
-  const idxDue = headers.findIndex((h) => h.includes("완성")) || h.includes("출고") || h.includes("납기"));
-  const idxPatient = headers.findIndex((h) => h.includes("환자") || h.includes("성명"));
-  const idxProsthesis = headers.findIndex((h) => h.includes("품명") || h.includes("보철") || h.includes("항목"));
-  const idxTooth = headers.findIndex((h) => h.includes("치식") || h.includes("치아"));
-  const idxQty = headers.findIndex((h) => h.includes("수량"));
-  const idxClinic = headers.findIndex(
-    (h) => h.includes("비고") || h.includes("치과") || h.includes("거래처")
-  );
-
-  const colSeq = idxSeq !== -1 ? idxSeq : 0;
-  const colDue = idxDue !== -1 ? idxDue : 2;
-  const colPatient = idxPatient !== -1 ? idxPatient : 3;
-  const colProsthesis = idxProsthesis !== -1 ? idxProsthesis : 4;
-  const colTooth = idxTooth !== -1 ? idxTooth : 5;
-  const colQty = idxQty !== -1 ? idxQty : 6;
-  const colClinic = idxClinic !== -1 ? idxClinic : 9;
-
-  interface RawRow {
-    rowNum: number;
-    caseNumber: string;
-    rawDueDate: string;
-    rawPatient: string;
-    prosthesis: string;
-    toothNumber: string;
-    rawQty: string;
-    clinicName: string;
-  }
-
-  const extractedRows: RawRow[] = [];
-  let firstFoundClinic = "";
-  const summaryKeywords = ["합계", "소계", "총계", "이월", "누계", "total"];
-
-  for (let i = headerIdx + 1; i < grid.length; i++) {
-    const cols = grid[i];
-    if (cols.every((c) => c === "")) continue;
-
-    const seqVal = (cols[colSeq] || "").trim();
-    const prosthesis = (cols[colProsthesis] || "").trim();
-    const rawPatient = (cols[colPatient] || "").trim();
-    const clinicName = (cols[colClinic] || "").trim();
-
-  const rowJoined = `${seqVal} ${prosthesis} ${rawPatient}`.replace(/\s+/g, "").toLowerCase();
-    if (summaryKeywords.some((kw) => rowJoined.includes(kw))) {
-      continue;
-    }
-
-    if (clinicName && !firstFoundClinic) {
-      firstFoundClinic = clinicName;
-    }
-
-    
-  if (!prosthesis && !rawPatient) continue;
-
-    extractedRows.push({
-      rowNum: i + 1,
-      caseNumber: seqVal,
-      rawDueDate: (cols[colDue] || "").trim(),
-      rawPatient,
-      prosthesis,
-      toothNumber: (cols[colTooth] || "").trim(),
-      rawQty: (cols[colQty] || "1").replace(/,/g, "").trim(),
-      clinicName,
-    });
-  }
-
-  if (extractedRows.length === 0) {
-    return {
-      validRows: [],
-      errors: [
-        "인식된 기공 의뢰 데이터가 없습니다. 엑셀 표에 '품명' 또는 '환자' 열이 포함되어 있는지 확인해 주세요.",
-      ],
-    };
-  }
-
-  const validRows: ParsedDentalCaseRow[] = [];
-  const errors: string[] = [];
-  const todayStr = new Date().toISOString().slice(0, 10);
-
-  let lastDueDate = todayStr;
-  let lastClinicName = firstFoundClinic || defaultClinicName;
-
-  extractedRows.forEach((row, idx) => {
-    if (!row.prosthesis) {
-      errors.push(`${row.rowNum}행: 품명(보철종류)이 비어 있습니다.`);
-      return;
-    }
-
-    const quantity = row.rawQty === "" ? 1 : Number(row.rawQty);
-    if (isNaN(quantity) || quantity <= 0) {
-      errors.push(`${row.rowNum}행 (${row.prosthesis}): 수량은 최소 1 이상의 숫자여야 합니다.`);
-      return;
-    }
-
-    if (row.rawDueDate) {
-      lastDueDate = normalizeDate(row.rawDueDate);
-    }
-    if (row.clinicName) {
-      lastClinicName = row.clinicName;
-    }
-
-    validRows.push({
-      caseNumber: row.caseNumber || String(idx + 1),
-      dueDate: lastDueDate,
-      rawPatient: row.rawPatient || undefined,
-      patientInit: row.rawPatient ? getInitials(row.rawPatient) : undefined,
-      prosthesis: row.prosthesis,
-      toothNumber: row.toothNumber || undefined,
-      quantity: Math.floor(quantity),
-      clinicName: lastClinicName,
-    });
-  });
-
   return { validRows, errors };
 }
 
